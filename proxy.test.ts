@@ -19,6 +19,7 @@ vi.mock("@/lib/activity-log", () => ({
 vi.mock("@/lib/db", () => ({
 	prisma: {
 		user: { findUnique: vi.fn() },
+		appSetting: { findMany: vi.fn() },
 	},
 }));
 
@@ -28,9 +29,16 @@ vi.mock("@/lib/auth/safe-callback", () => ({
 }));
 
 import { NextRequest } from "next/server";
+import type { Role } from "@/app/generated/prisma/client";
 import { logActivity } from "@/lib/activity-log";
 import { auth } from "@/lib/auth";
+import {
+	LOGIN_BLOCK_ADMIN_KEY,
+	LOGIN_BLOCK_STAFF_KEY,
+	LOGIN_REDIRECT_URL_KEY,
+} from "@/lib/auth/login-access";
 import { prisma } from "@/lib/db";
+import { invalidateLoginAccessCache } from "@/lib/settings/login-access";
 import { proxy } from "./proxy";
 
 const USER_ID = "user_abc";
@@ -50,20 +58,28 @@ function buildRequest(path: string, cookies: Record<string, string> = {}) {
 	});
 }
 
-function mockAuthedSession() {
+function mockAuthedSession(role: Role = "STAFF") {
 	vi.mocked(auth.api.getSession).mockResolvedValue({
 		user: { id: USER_ID },
 		session: { id: "sess_1" },
 	} as never);
 	vi.mocked(prisma.user.findUnique).mockResolvedValue({
 		deletedAt: null,
+		role,
 	} as never);
+}
+
+function mockLoginAccess(rows: { key: string; value: string }[] = []) {
+	vi.mocked(prisma.appSetting.findMany).mockResolvedValue(rows as never);
 }
 
 beforeEach(() => {
 	vi.clearAllMocks();
 	vi.useFakeTimers();
 	vi.setSystemTime(FROZEN_NOW);
+	// The settings cache lives on globalThis, so it survives across test files.
+	invalidateLoginAccessCache();
+	mockLoginAccess();
 });
 
 afterEach(() => {
@@ -154,5 +170,66 @@ describe("proxy() USER_VISITED tracking", () => {
 
 		const setCookie = response.headers.get("set-cookie") ?? "";
 		expect(setCookie.toLowerCase()).toContain("secure");
+	});
+});
+
+describe("proxy() login access restrictions", () => {
+	test("blocked staff without a redirect URL lands on the restricted page", async () => {
+		mockAuthedSession("STAFF");
+		mockLoginAccess([{ key: LOGIN_BLOCK_STAFF_KEY, value: "true" }]);
+
+		const response = await proxy(buildRequest("/dashboard", { [SESSION_COOKIE]: "opaque" }));
+
+		expect(response.status).toBe(307);
+		expect(response.headers.get("location")).toBe(`${BASE}/access-restricted`);
+		expect(response.headers.get("set-cookie") ?? "").toContain(`${SESSION_COOKIE}=;`);
+		expect(logActivity).not.toHaveBeenCalled();
+	});
+
+	test("blocked admin is sent to the configured redirect URL", async () => {
+		mockAuthedSession("ADMIN");
+		mockLoginAccess([
+			{ key: LOGIN_BLOCK_ADMIN_KEY, value: "true" },
+			{ key: LOGIN_REDIRECT_URL_KEY, value: "https://accessgroup.com.au/notice" },
+		]);
+
+		const response = await proxy(buildRequest("/dashboard", { [SESSION_COOKIE]: "opaque" }));
+
+		expect(response.status).toBe(307);
+		expect(response.headers.get("location")).toBe("https://accessgroup.com.au/notice");
+	});
+
+	test("an unsafe stored redirect URL falls back to the restricted page", async () => {
+		mockAuthedSession("STAFF");
+		mockLoginAccess([
+			{ key: LOGIN_BLOCK_STAFF_KEY, value: "true" },
+			{ key: LOGIN_REDIRECT_URL_KEY, value: "javascript:alert(1)" },
+		]);
+
+		const response = await proxy(buildRequest("/dashboard", { [SESSION_COOKIE]: "opaque" }));
+
+		expect(response.headers.get("location")).toBe(`${BASE}/access-restricted`);
+	});
+
+	test("staff still pass through when only admins are blocked", async () => {
+		mockAuthedSession("STAFF");
+		mockLoginAccess([{ key: LOGIN_BLOCK_ADMIN_KEY, value: "true" }]);
+
+		const response = await proxy(buildRequest("/dashboard", { [SESSION_COOKIE]: "opaque" }));
+
+		expect(response.status).toBe(200);
+	});
+
+	test("superadmins are never blocked", async () => {
+		mockAuthedSession("SUPERADMIN");
+		mockLoginAccess([
+			{ key: LOGIN_BLOCK_ADMIN_KEY, value: "true" },
+			{ key: LOGIN_BLOCK_STAFF_KEY, value: "true" },
+			{ key: LOGIN_REDIRECT_URL_KEY, value: "https://accessgroup.com.au/notice" },
+		]);
+
+		const response = await proxy(buildRequest("/dashboard", { [SESSION_COOKIE]: "opaque" }));
+
+		expect(response.status).toBe(200);
 	});
 });

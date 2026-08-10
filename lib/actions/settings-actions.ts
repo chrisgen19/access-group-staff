@@ -7,6 +7,12 @@ import {
 	ACTIVITY_LOG_RETENTION_MAX,
 	ACTIVITY_LOG_RETENTION_MIN,
 } from "@/lib/activity-log-retention";
+import {
+	LOGIN_BLOCK_ADMIN_KEY,
+	LOGIN_BLOCK_STAFF_KEY,
+	LOGIN_REDIRECT_URL_KEY,
+	validateLoginRedirectUrl,
+} from "@/lib/auth/login-access";
 import { requireRole } from "@/lib/auth-utils";
 import {
 	getOrCreateGlobalEntry,
@@ -29,6 +35,7 @@ import {
 	REVEAL_END_DAY_DEFAULT,
 	REVEAL_START_DAY_DEFAULT,
 } from "@/lib/leaderboard/visibility";
+import { invalidateLoginAccessCache } from "@/lib/settings/login-access";
 
 const OAUTH_KEYS = ["oauth_google_enabled", "oauth_microsoft_enabled"] as const;
 type OAuthKey = (typeof OAUTH_KEYS)[number];
@@ -220,6 +227,56 @@ export async function updateHelpMeEnabled(
 	invalidateHelpMeCache();
 
 	return { success: true };
+}
+
+/* ── Login Access Restrictions ───────────────────────── */
+
+export interface UpdateLoginAccessInput {
+	blockAdmin: boolean;
+	blockStaff: boolean;
+	/** Raw input from the form; empty means "use the restricted page". */
+	redirectUrl: string;
+}
+
+export async function updateLoginAccessSettings(
+	input: UpdateLoginAccessInput,
+): Promise<{ success: boolean; error?: string; redirectUrl?: string | null }> {
+	try {
+		await requireRole("SUPERADMIN");
+	} catch {
+		return { success: false, error: "Unauthorized" };
+	}
+
+	const redirect = validateLoginRedirectUrl(input.redirectUrl);
+	if (!redirect.valid) {
+		return { success: false, error: redirect.error };
+	}
+
+	const blockAdmin = String(input.blockAdmin === true);
+	const blockStaff = String(input.blockStaff === true);
+	const redirectValue = redirect.value ?? "";
+
+	await prisma.$transaction([
+		prisma.appSetting.upsert({
+			where: { key: LOGIN_BLOCK_ADMIN_KEY },
+			update: { value: blockAdmin },
+			create: { key: LOGIN_BLOCK_ADMIN_KEY, value: blockAdmin },
+		}),
+		prisma.appSetting.upsert({
+			where: { key: LOGIN_BLOCK_STAFF_KEY },
+			update: { value: blockStaff },
+			create: { key: LOGIN_BLOCK_STAFF_KEY, value: blockStaff },
+		}),
+		prisma.appSetting.upsert({
+			where: { key: LOGIN_REDIRECT_URL_KEY },
+			update: { value: redirectValue },
+			create: { key: LOGIN_REDIRECT_URL_KEY, value: redirectValue },
+		}),
+	]);
+
+	invalidateLoginAccessCache();
+
+	return { success: true, redirectUrl: redirect.value };
 }
 
 /* ── Leaderboard Visibility ──────────────────────────── */

@@ -3,8 +3,10 @@ import type { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
 import { extractRequestMeta, logActivity } from "@/lib/activity-log";
 import { auth } from "@/lib/auth";
+import { isLoginBlockedForRole, loginRestrictedDestination } from "@/lib/auth/login-access";
 import { safeCallbackUrl, sanitizeCallbackUrl } from "@/lib/auth/safe-callback";
 import { prisma } from "@/lib/db";
+import { getLoginAccessSettings } from "@/lib/settings/login-access";
 
 const { sessionToken } = getCookies(auth.options);
 
@@ -44,10 +46,21 @@ export async function proxy(request: NextRequest) {
 		}
 		const user = await prisma.user.findUnique({
 			where: { id: session.user.id },
-			select: { deletedAt: true },
+			select: { deletedAt: true, role: true },
 		});
 		if (!user || user.deletedAt !== null) {
 			const response = NextResponse.redirect(new URL("/login", request.url));
+			response.cookies.delete(sessionToken.name);
+			return response;
+		}
+
+		// The role comes from the DB rather than the session so a demotion or a
+		// newly enabled block takes effect on the next request, not on next login.
+		const loginAccess = await getLoginAccessSettings();
+		if (isLoginBlockedForRole(user.role, loginAccess)) {
+			const response = NextResponse.redirect(
+				new URL(loginRestrictedDestination(loginAccess), request.url),
+			);
 			response.cookies.delete(sessionToken.name);
 			return response;
 		}
