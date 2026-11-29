@@ -1,0 +1,38 @@
+# Build context for the production image. Anything not listed here is sent to the
+# Docker daemon and can end up in a layer, so the env rules below are load-bearing:
+# Next's standalone step copies .env and .env.production into .next/standalone, and
+# Coolify writes the app's runtime variables to .env in the build directory.
+
+**/node_modules
+.next
+.git
+.gitignore
+
+# Test and tooling output
+test-results
+playwright-report
+playwright/.cache
+.playwright-mcp
+coverage
+
+# Editor and OS
+.vscode
+.idea
+.DS_Store
+
+# Env files: exclude every one, at any depth, then add back only the committed example.
+# The bare patterns are anchored to the context root, so the `**/` pair is what stops a
+# nested file such as prisma/.env reaching the build stage through `COPY . .`.
+.env
+.env.*
+**/.env
+**/.env.*
+!.env.example
+
+# Local database files
+prisma/*.db
+prisma/*.db-journal
+
+# Docs
+*.md
+!README.md
