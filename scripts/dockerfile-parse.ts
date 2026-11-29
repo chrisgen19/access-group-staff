@@ -75,6 +75,24 @@ export function parseDockerfile(text: string): DockerStage[] {
 }
 
 /**
+ * Every build argument name declared, optionally narrowed to one stage.
+ *
+ * Docker's `ARG` takes several names on one line (`ARG <name>[=<default>] [<name>[=<default>]]...`),
+ * so reading only up to the first `=` would miss a second name riding on an allowed one — a live
+ * build argument Coolify would fill with a real secret. Both the names and the stage matter: an
+ * allowed name declared in a stage the runtime image is built from still reaches a shipped layer.
+ */
+export function declaredArgs(stages: DockerStage[], stageName?: string): string[] {
+	return stages
+		.filter((stage) => stageName === undefined || stage.name === stageName)
+		.flatMap((stage) => stage.instructions)
+		.filter((instruction) => instruction.keyword === "ARG")
+		.flatMap((instruction) => instruction.value.split(/\s+/))
+		.map((name) => name.split("=")[0].trim())
+		.filter((name) => name !== "");
+}
+
+/**
  * The target stage and every stage it is built `FROM`, nearest last.
  *
  * A `FROM` naming something that is not a stage is an external image, so the chain ends there.

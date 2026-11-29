@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { parseDockerfile, stageChain } from "./dockerfile-parse";
+import { declaredArgs, parseDockerfile, stageChain } from "./dockerfile-parse";
 
 describe("parseDockerfile", () => {
 	test("joins line continuations into a single instruction", () => {
@@ -32,6 +32,31 @@ describe("parseDockerfile", () => {
 	test("drops comments and blank lines", () => {
 		const [stage] = parseDockerfile("FROM node AS base\n# ARG DATABASE_URL\n\nRUN true");
 		expect(stage.instructions).toEqual([{ keyword: "RUN", value: "true" }]);
+	});
+});
+
+describe("declaredArgs", () => {
+	test("reads every name on a multi-name ARG line, not just the first", () => {
+		const stages = parseDockerfile("FROM node:24 AS build\nARG ALLOWED=x GOOGLE_CLIENT_SECRET");
+		expect(declaredArgs(stages)).toEqual(["ALLOWED", "GOOGLE_CLIENT_SECRET"]);
+	});
+
+	test("strips defaults from every name", () => {
+		const stages = parseDockerfile("FROM node:24 AS build\nARG A=1 B=2");
+		expect(declaredArgs(stages)).toEqual(["A", "B"]);
+	});
+
+	test("reports which stage declared an ARG, so one hidden in base is visible", () => {
+		const stages = parseDockerfile(
+			"FROM node:24 AS base\nARG DATABASE_URL\nFROM base AS runtime\nRUN true",
+		);
+		expect(declaredArgs(stages, "base")).toEqual(["DATABASE_URL"]);
+		expect(declaredArgs(stages, "runtime")).toEqual([]);
+	});
+
+	test("finds a lowercase arg hidden behind a line continuation", () => {
+		const stages = parseDockerfile("FROM node:24 AS build\narg \\\n  GOOGLE_CLIENT_SECRET");
+		expect(declaredArgs(stages, "build")).toEqual(["GOOGLE_CLIENT_SECRET"]);
 	});
 });
 

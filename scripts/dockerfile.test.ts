@@ -1,32 +1,32 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, test } from "vitest";
-import { parseDockerfile, stageChain } from "./dockerfile-parse";
+import { declaredArgs, parseDockerfile, stageChain } from "./dockerfile-parse";
 
 const stages = parseDockerfile(readFileSync("Dockerfile", "utf8"));
+const packageJson = JSON.parse(readFileSync("package.json", "utf8"));
 const ALLOWED_ARGS = ["DATABASE_URL", "NEXT_PUBLIC_APP_URL", "COOLIFY_BUILD_SECRETS_HASH"];
-
-const argNames = (stageName: string) =>
-	stages
-		.filter((stage) => stage.name === stageName)
-		.flatMap((stage) => stage.instructions)
-		.filter((instruction) => instruction.keyword === "ARG")
-		.map((instruction) => instruction.value.split("=")[0].trim());
 
 describe("Dockerfile", () => {
 	test("declares only the three allowed build args", () => {
-		const declared = stages
-			.flatMap((stage) => stage.instructions)
-			.filter((instruction) => instruction.keyword === "ARG")
-			.map((instruction) => instruction.value.split("=")[0].trim());
-		expect([...declared].sort()).toEqual([...ALLOWED_ARGS].sort());
+		expect(declaredArgs(stages).sort()).toEqual([...ALLOWED_ARGS].sort());
+	});
+
+	test("declares every build arg in the build stage, which never ships", () => {
+		expect(declaredArgs(stages, "build").sort()).toEqual([...ALLOWED_ARGS].sort());
 	});
 
 	test("declares no ARG above the first FROM", () => {
-		expect(argNames("<preamble>")).toEqual([]);
+		expect(declaredArgs(stages, "<preamble>")).toEqual([]);
 	});
 
 	test("declares no ARG in the runtime stage", () => {
-		expect(argNames("runtime")).toEqual([]);
+		expect(declaredArgs(stages, "runtime")).toEqual([]);
+	});
+
+	test("declares no ARG in a stage the runtime image is built from", () => {
+		for (const stage of stageChain(stages, "runtime")) {
+			expect(declaredArgs(stages, stage.name)).toEqual([]);
+		}
 	});
 
 	test("runs the build script, so the build migrates", () => {
@@ -36,6 +36,10 @@ describe("Dockerfile", () => {
 			.filter((instruction) => instruction.keyword === "RUN")
 			.map((instruction) => instruction.value);
 		expect(runs).toContain("bun run build");
+	});
+
+	test("the build script it runs actually migrates", () => {
+		expect(packageJson.scripts.build).toContain("prisma migrate deploy");
 	});
 
 	test("installs dependencies from the lockfile, manifest and schema only", () => {
