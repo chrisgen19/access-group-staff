@@ -33,6 +33,13 @@ describe("parseDockerfile", () => {
 		const [stage] = parseDockerfile("FROM node AS base\n# ARG DATABASE_URL\n\nRUN true");
 		expect(stage.instructions).toEqual([{ keyword: "RUN", value: "true" }]);
 	});
+
+	test("keeps a comment inside a continuation out of the instruction", () => {
+		const [stage] = parseDockerfile(
+			"FROM node AS deps\nCOPY package.json \\\n# note\n bun.lock ./",
+		);
+		expect(stage.instructions).toEqual([{ keyword: "COPY", value: "package.json bun.lock ./" }]);
+	});
 });
 
 describe("declaredArgs", () => {
@@ -54,6 +61,22 @@ describe("declaredArgs", () => {
 		expect(declaredArgs(stages, "runtime")).toEqual([]);
 	});
 
+	test("finds a name hidden behind a blank continuation line", () => {
+		// Docker joins these into `ARG DATABASE_URL GOOGLE_CLIENT_SECRET`, warning only
+		// "NoEmptyContinuation", and writes both values into the image history.
+		const stages = parseDockerfile(
+			"FROM node:24 AS build\nARG DATABASE_URL \\\n\nGOOGLE_CLIENT_SECRET",
+		);
+		expect(declaredArgs(stages, "build")).toEqual(["DATABASE_URL", "GOOGLE_CLIENT_SECRET"]);
+	});
+
+	test("finds a name hidden behind a commented continuation line", () => {
+		const stages = parseDockerfile(
+			"FROM node:24 AS build\nARG DATABASE_URL \\\n# looks harmless\nGOOGLE_CLIENT_SECRET",
+		);
+		expect(declaredArgs(stages, "build")).toEqual(["DATABASE_URL", "GOOGLE_CLIENT_SECRET"]);
+	});
+
 	test("finds a lowercase arg hidden behind a line continuation", () => {
 		const stages = parseDockerfile("FROM node:24 AS build\narg \\\n  GOOGLE_CLIENT_SECRET");
 		expect(declaredArgs(stages, "build")).toEqual(["GOOGLE_CLIENT_SECRET"]);
@@ -73,6 +96,13 @@ describe("stageChain", () => {
 	test("ends the chain at an external image without throwing", () => {
 		const stages = parseDockerfile("FROM node:24-bookworm-slim AS base");
 		expect(stageChain(stages, "base").map((stage) => stage.name)).toEqual(["base"]);
+	});
+
+	test("resolves a stage alias whatever its case, as Docker does", () => {
+		// `FROM busybox AS BASE` builds (Docker only warns StageNameCasing) and `FROM base`
+		// resolves to it, so a case mismatch must not drop a stage from the chain.
+		const stages = parseDockerfile("FROM node:24 AS BASE\nFROM base AS runtime");
+		expect(stageChain(stages, "runtime").map((stage) => stage.name)).toEqual(["BASE", "runtime"]);
 	});
 
 	test("throws naming the target stage when it does not exist", () => {

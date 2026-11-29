@@ -2,7 +2,7 @@
 #
 # Why a Dockerfile: Nixpacks writes every build-time variable into the Dockerfile it generates,
 # as ARG and ENV, so all 15 of this app's Coolify variables ended up in the shipped image's
-# `docker history` and `Config.Env` — secrets included. Turning off "Inject Build Args to
+# `docker history` and `Config.Env`, secrets included. Turning off "Inject Build Args to
 # Dockerfile" does not help, because that setting only governs a user-supplied Dockerfile.
 #
 # THE ARG RULE. Coolify passes every build-time variable as `--build-arg KEY`, whatever the
@@ -17,8 +17,8 @@
 # Everything else `next build` needs is a hardcoded placeholder ENV below: Coolify cannot
 # substitute into those. scripts/dockerfile.test.ts enforces all of this.
 #
-# The runtime stage is built FROM base, never FROM build, so no build-stage layer — and no
-# DATABASE_URL — ships. Coolify runs its own health check inside the container
+# The runtime stage is built FROM base, never FROM build, so no build-stage layer (and no
+# DATABASE_URL) ships. Coolify runs its own health check inside the container
 # (`curl ... || wget ... || exit 1`), so the runtime stage installs both and declares no
 # HEALTHCHECK of its own.
 #
@@ -32,14 +32,18 @@ ENV NEXT_TELEMETRY_DISABLED=1
 WORKDIR /app
 
 # Dependencies: only the files that decide them, so this layer survives every source change.
-# Dev dependencies are required — prisma.config.ts imports dotenv and the build shells out to
-# the Prisma CLI — so this must not be a production-only install.
+# Dev dependencies are required (prisma.config.ts imports dotenv, and the build shells out to
+# the Prisma CLI), so this must not be a production-only install.
 FROM oven/bun:1-slim AS deps
-ENV PRISMA_SKIP_POSTINSTALL_GENERATE=1
 WORKDIR /app
 COPY package.json bun.lock ./
 COPY prisma/schema.prisma ./prisma/schema.prisma
-RUN bun install --frozen-lockfile
+# --ignore-scripts skips this repo's own `postinstall: prisma generate`, which would otherwise run
+# here without prisma.config.ts (this stage carries only the schema). The build stage regenerates
+# the client with the config anyway, as the first step of `bun run build`.
+# PRISMA_SKIP_POSTINSTALL_GENERATE would NOT have covered this: it suppresses @prisma/client's own
+# postinstall, not the root script bun runs, which is why generate ran here despite it.
+RUN bun install --frozen-lockfile --ignore-scripts
 
 # Build: generates the Prisma client, migrates, checks nothing else, then runs next build.
 FROM deps AS build

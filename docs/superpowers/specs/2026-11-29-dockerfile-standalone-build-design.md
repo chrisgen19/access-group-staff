@@ -334,8 +334,11 @@ Before the production deploy:
    name only, never by value:
    - `docker history --no-trunc` contains none of the 15 variable names, and no `ARG`
      line for anything outside the allowed three;
-   - `docker inspect --format '{{json .Config.Env}}'` contains only `PATH`,
-     `NODE_VERSION`, `NEXT_TELEMETRY_DISABLED`, `NODE_ENV`, `HOSTNAME`, `PORT`;
+   - `Config.Env` contains only `PATH`, `NODE_VERSION`, `YARN_VERSION`,
+     `NEXT_TELEMETRY_DISABLED`, `NODE_ENV`, `HOSTNAME`, `PORT`. `NODE_VERSION` and
+     `YARN_VERSION` are inherited from `node:24-bookworm-slim`, not set here. Read the
+     names out of `docker inspect` rather than printing the whole array, so a leaked
+     value is never echoed by the check that is looking for it;
    - no `.env` file under `/app`, only `.env.example` if anything;
    - `curl` or `wget` is present and `/api/health` returns 200 from inside the container.
 4. Image size, expected around 350 MB against today's 2.14 GB.

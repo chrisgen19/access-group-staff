@@ -3,8 +3,46 @@ import { describe, expect, test } from "vitest";
 import { declaredArgs, parseDockerfile, stageChain } from "./dockerfile-parse";
 
 const stages = parseDockerfile(readFileSync("Dockerfile", "utf8"));
-const packageJson = JSON.parse(readFileSync("package.json", "utf8"));
 const ALLOWED_ARGS = ["DATABASE_URL", "NEXT_PUBLIC_APP_URL", "COOLIFY_BUILD_SECRETS_HASH"];
+
+// Every instruction Docker accepts. Anything else means the parser produced a phantom
+// instruction, which is how a continuation trick hid a second ARG name before.
+const DOCKERFILE_KEYWORDS = [
+	"ADD",
+	"ARG",
+	"CMD",
+	"COPY",
+	"ENTRYPOINT",
+	"ENV",
+	"EXPOSE",
+	"FROM",
+	"HEALTHCHECK",
+	"LABEL",
+	"MAINTAINER",
+	"ONBUILD",
+	"RUN",
+	"SHELL",
+	"STOPSIGNAL",
+	"USER",
+	"VOLUME",
+	"WORKDIR",
+];
+
+function buildScript(): string {
+	const parsed: unknown = JSON.parse(readFileSync("package.json", "utf8"));
+	if (
+		typeof parsed !== "object" ||
+		parsed === null ||
+		!("scripts" in parsed) ||
+		typeof parsed.scripts !== "object" ||
+		parsed.scripts === null ||
+		!("build" in parsed.scripts) ||
+		typeof parsed.scripts.build !== "string"
+	) {
+		throw new Error("package.json has no string scripts.build");
+	}
+	return parsed.scripts.build;
+}
 
 describe("Dockerfile", () => {
 	test("declares only the three allowed build args", () => {
@@ -39,7 +77,14 @@ describe("Dockerfile", () => {
 	});
 
 	test("the build script it runs actually migrates", () => {
-		expect(packageJson.scripts.build).toContain("prisma migrate deploy");
+		expect(buildScript()).toContain("prisma migrate deploy");
+	});
+
+	test("contains only real Dockerfile instructions", () => {
+		const keywords = [
+			...new Set(stages.flatMap((stage) => stage.instructions).map((i) => i.keyword)),
+		];
+		expect(keywords.filter((keyword) => !DOCKERFILE_KEYWORDS.includes(keyword))).toEqual([]);
 	});
 
 	test("installs dependencies from the lockfile, manifest and schema only", () => {

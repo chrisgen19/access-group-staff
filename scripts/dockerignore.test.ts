@@ -12,6 +12,13 @@ describe(".dockerignore", () => {
 		expect(rules).toContain(".env.*");
 	});
 
+	test("excludes env files in subdirectories too, not just the context root", () => {
+		// `.env` is root-anchored, so a `prisma/.env` holding DATABASE_URL would otherwise
+		// reach the build stage through `COPY . .`.
+		expect(rules).toContain("**/.env");
+		expect(rules).toContain("**/.env.*");
+	});
+
 	test("re-includes only .env.example, never .env itself", () => {
 		const negations = rules.filter((rule) => rule.startsWith("!"));
 		expect(negations).toContain("!.env.example");

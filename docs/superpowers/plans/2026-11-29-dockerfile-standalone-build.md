@@ -121,7 +121,7 @@ A parser with its own tests, written against fixture strings so it is provable b
 
   `parseDockerfile` joins `\` continuations into one instruction, upper-cases keywords, strips `FROM --flag=value` flags before reading the image and `AS` alias, and returns instructions appearing above the first `FROM` as a stage named `<preamble>` with `from: null`. A stage with no `AS` alias is named by its index, `<stage-0>`, `<stage-1>`.
 
-  `stageChain` returns the target stage and every stage it is built `FROM`, nearest last, and throws `Error("Dockerfile stage not found: <name>")` when a `FROM` names a stage that does not exist.
+  `stageChain` returns the target stage and every stage it is built `FROM`, nearest last. A `FROM` naming something that is not a stage is an external image, so the chain ends there; only a missing *target* throws `Error("Dockerfile stage not found: <name>")`. Stage names resolve case-insensitively, as Docker resolves them. (Superseded the `:`/`/` heuristic this plan first proposed, which contradicted its own ancestry fixture.)
 
 - [ ] **Step 1: Write the failing tests** in `scripts/dockerfile-parse.test.ts`
 
@@ -387,7 +387,7 @@ for name in DATABASE_URL BETTER_AUTH_SECRET BETTER_AUTH_URL GOOGLE_CLIENT_ID GOO
   CLOUDFLARE_ACCOUNT_ID R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY R2_BUCKET_NAME R2_PUBLIC_URL; do
   printf '%s %s\n' "$name" "$(grep -c "$name" /tmp/agstaff-history.txt)"
 done
-docker inspect --format '{{json .Config.Env}}' access-group-staff:local
+docker inspect --format '{{range .Config.Env}}{{println (index (split . "=") 0)}}{{end}}' access-group-staff:local
 docker run --rm --entrypoint sh access-group-staff:local -c 'ls -a /app | grep -i "^\.env" || echo NO_ENV_FILE'
 docker run --rm --entrypoint sh access-group-staff:local -c 'command -v curl; command -v wget'
 docker images access-group-staff:local --format '{{.Size}}'

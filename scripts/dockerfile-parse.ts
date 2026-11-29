@@ -23,7 +23,12 @@ function logicalLines(text: string): string[] {
 
 	for (const raw of text.split("\n")) {
 		const line = raw.trim();
-		if (pending === "" && (line === "" || line.startsWith("#"))) continue;
+		// Docker strips comment and blank lines before joining a continuation, so these must be
+		// skipped even mid-continuation. Skipping them only when nothing is pending let
+		// `ARG DATABASE_URL \` + a blank line + `GOOGLE_CLIENT_SECRET` read as one allowed ARG
+		// plus a junk instruction, while Docker read it as two build args and wrote both values
+		// into the image history.
+		if (line === "" || line.startsWith("#")) continue;
 
 		if (line.endsWith("\\")) {
 			pending += `${line.slice(0, -1).trim()} `;
@@ -78,7 +83,7 @@ export function parseDockerfile(text: string): DockerStage[] {
  * Every build argument name declared, optionally narrowed to one stage.
  *
  * Docker's `ARG` takes several names on one line (`ARG <name>[=<default>] [<name>[=<default>]]...`),
- * so reading only up to the first `=` would miss a second name riding on an allowed one — a live
+ * so reading only up to the first `=` would miss a second name riding on an allowed one: a live
  * build argument Coolify would fill with a real secret. Both the names and the stage matter: an
  * allowed name declared in a stage the runtime image is built from still reaches a shipped layer.
  */
@@ -100,18 +105,21 @@ export function declaredArgs(stages: DockerStage[], stageName?: string): string[
  * assert against an empty array and pass silently.
  */
 export function stageChain(stages: DockerStage[], target: string): DockerStage[] {
-	const byName = new Map(stages.map((stage) => [stage.name, stage]));
-	const start = byName.get(target);
+	// Docker resolves stage names case-insensitively: `FROM node:24 AS BASE` builds (it only warns
+	// StageNameCasing) and a later `FROM base` resolves to it. Matching case-sensitively here would
+	// silently drop that stage from the chain, and with it any ARG the chain guard should inspect.
+	const byName = new Map(stages.map((stage) => [stage.name.toLowerCase(), stage]));
+	const start = byName.get(target.toLowerCase());
 	if (!start) throw new Error(`Dockerfile stage not found: ${target}`);
 
 	const chain: DockerStage[] = [];
 	const seen = new Set<string>();
 	let stage: DockerStage | undefined = start;
 
-	while (stage && !seen.has(stage.name)) {
-		seen.add(stage.name);
+	while (stage && !seen.has(stage.name.toLowerCase())) {
+		seen.add(stage.name.toLowerCase());
 		chain.unshift(stage);
-		stage = stage.from ? byName.get(stage.from) : undefined;
+		stage = stage.from ? byName.get(stage.from.toLowerCase()) : undefined;
 	}
 
 	return chain;

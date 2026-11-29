@@ -20,9 +20,13 @@ coverage
 .idea
 .DS_Store
 
-# Env files: exclude every one, then add back only the committed example.
+# Env files: exclude every one, at any depth, then add back only the committed example.
+# The bare patterns are anchored to the context root, so the `**/` pair is what stops a
+# nested file such as prisma/.env reaching the build stage through `COPY . .`.
 .env
 .env.*
+**/.env
+**/.env.*
 !.env.example
 
 # Local database files
