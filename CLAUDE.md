@@ -181,9 +181,11 @@ e2e/                          → playwright E2E tests
 
 ## Deployment
 - **Primary:** Vercel — zero config, all Next.js 16 features supported out of the box
-- **Self-hosted:** Coolify using Nixpacks — ensure the app builds correctly as a standalone Next.js output
+- **Self-hosted:** Coolify, Build Pack **Dockerfile**, building the `Dockerfile` in this repo. Not Nixpacks: Nixpacks writes every build-time variable into the Dockerfile it generates, which put all 15 of this app's Coolify variables into the shipped image's `docker history` and `Config.Env`.
 
-Add this to `next.config.ts` for standalone output (required for Coolify/Nixpacks):
+**The Dockerfile may declare only three `ARG`s** — `DATABASE_URL`, `NEXT_PUBLIC_APP_URL` and `COOLIFY_BUILD_SECRETS_HASH`. Coolify passes every build-time variable as `--build-arg KEY`, so any other `ARG` declared here would receive a real secret and record it in a shipped layer. Everything else `next build` needs is a hardcoded placeholder `ENV` in the build stage, which Coolify cannot substitute into. `scripts/dockerfile.test.ts` enforces this, along with the runtime stage being built `FROM base` and carrying `curl`/`wget` for Coolify's own in-container health check.
+
+Add this to `next.config.ts` for standalone output (the Dockerfile's runtime stage copies `.next/standalone`):
 ```ts
 const nextConfig = {
   output: "standalone",
