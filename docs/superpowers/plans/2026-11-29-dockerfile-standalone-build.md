@@ -4,7 +4,7 @@
 
 **Goal:** Replace this app's Nixpacks build with a multi-stage Dockerfile that ships a `standalone` Next.js server and records no secret in the image.
 
-**Architecture:** Three stages. `base` (Node runtime deps) → `deps` (bun install from the lockfile only) → `build` (migrate, then `next build`) → `runtime` built `FROM base`, copying only `.next/standalone`, `.next/static` and `public`. Exactly three `ARG`s are permitted; everything else the build needs is a hardcoded placeholder `ENV` that Coolify cannot fill. A Vitest suite parses the Dockerfile and fails if any of those rules is broken.
+**Architecture:** Four stages (plus a one-line stage that only carries the bun binary). `base` (Node runtime deps) → `deps` (bun install from the lockfile only) → `build` (migrate, then `next build`) → `runtime` built `FROM base`, copying only `.next/standalone`, `.next/static` and `public`. Exactly three `ARG`s are permitted; everything else the build needs is a hardcoded placeholder `ENV` that Coolify cannot fill. A Vitest suite parses the Dockerfile and fails if any of those rules is broken.
 
 **Tech Stack:** Docker (multi-stage, BuildKit), bun 1.x for install/build, Node 24 at runtime, Next.js 16.2.12 `output: "standalone"`, Prisma 7.6 with `@prisma/adapter-pg`, Vitest for the guard tests, colima for local verification.
 
@@ -17,7 +17,7 @@
 - The only permitted `ARG`s, anywhere in the Dockerfile including above the first `FROM`: `DATABASE_URL`, `NEXT_PUBLIC_APP_URL`, `COOLIFY_BUILD_SECRETS_HASH`.
 - The runtime stage must contain `curl` or `wget`, and must **not** declare `HEALTHCHECK`.
 - Build stage placeholder values: `BETTER_AUTH_SECRET` (>= 32 chars), `BETTER_AUTH_URL`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`. Hardcoded `ENV`, never `ARG`.
-- Install must be bun from `bun.lock`, with dev dependencies (`prisma.config.ts` imports `dotenv`). Set `PRISMA_SKIP_POSTINSTALL_GENERATE=1` for the install.
+- Install must be bun from `bun.lock`, with dev dependencies (`prisma.config.ts` imports `dotenv`). Pass `--ignore-scripts` to the install: `PRISMA_SKIP_POSTINSTALL_GENERATE` does not suppress this repo's root `postinstall`.
 - Report secret presence by **name and count only**. Never print a value, in a log, a commit, or a PR body.
 - Style: tabs, 100-column lines (Biome). Vitest with `globals: false`, so import `describe`, `test`, `expect` explicitly; use `test`, not `it`.
 - Commits follow Conventional Commits. No em dashes or en dashes in any text written.
@@ -169,9 +169,9 @@ describe("stageChain", () => {
 		expect(stageChain(stages, "build").map((stage) => stage.name)).toEqual(["base", "deps", "build"]);
 	});
 
-	test("throws naming the missing stage", () => {
-		const stages = parseDockerfile("FROM gone AS runtime");
-		expect(() => stageChain(stages, "runtime")).toThrow("Dockerfile stage not found: gone");
+	test("throws naming the target stage when it does not exist", () => {
+		const stages = parseDockerfile("FROM node AS base");
+		expect(() => stageChain(stages, "runtime")).toThrow("Dockerfile stage not found: runtime");
 	});
 });
 ```
@@ -311,7 +311,7 @@ Expected: a manifest. If it errors, fall back to `oven/bun:1` and use that in St
 Four stages, in this order, with a comment block at the top stating the `ARG` rule and why the runtime stage is `FROM base`:
 
 - `base`: `node:24-bookworm-slim`, `apt-get install` `openssl` and `ca-certificates`, `ENV NEXT_TELEMETRY_DISABLED=1`, `WORKDIR /app`.
-- `deps`: `FROM` the bun image from Step 3. `ENV PRISMA_SKIP_POSTINSTALL_GENERATE=1`, `WORKDIR /app`, `COPY package.json bun.lock ./`, `COPY prisma/schema.prisma ./prisma/schema.prisma`, `RUN bun install --frozen-lockfile`. Do not pass `--production`.
+- `deps`: `FROM base` (real Node), with the bun binary copied in from a pinned `oven/bun:<version>-slim` stage. `WORKDIR /app`, `COPY package.json bun.lock ./`, `COPY prisma/schema.prisma ./prisma/schema.prisma`, `RUN bun install --frozen-lockfile --ignore-scripts`. Do not pass `--production`. Two corrections made during execution: `PRISMA_SKIP_POSTINSTALL_GENERATE` does not suppress this repo's root `postinstall`, so `--ignore-scripts` is what stops `prisma generate` running here without `prisma.config.ts`; and running this stage on `oven/bun` would build under Bun's Node shim (`node` there is a symlink to bun) while production serves on Node 24.
 - `build`: `FROM deps`. `ARG DATABASE_URL`, `ARG NEXT_PUBLIC_APP_URL`, then the four placeholder `ENV`s, then `COPY . .`, then `ARG COOLIFY_BUILD_SECRETS_HASH` immediately before `RUN bun run build`. `NEXT_PUBLIC_APP_URL` must also be exported as an `ENV` from its `ARG` so `next build` sees it.
 - `runtime`: `FROM base`. `apt-get install` `curl` and `wget`; `groupadd -g 1001 nodejs` and `useradd -u 1001 -g nodejs -M nextjs`; `COPY --from=build --chown=nextjs:nodejs` of `/app/.next/standalone ./`, `/app/.next/static ./.next/static`, `/app/public ./public`; `RUN mkdir -p .next/cache && chown nextjs:nodejs .next/cache`; `USER nextjs`; `ENV NODE_ENV=production HOSTNAME=0.0.0.0 PORT=3000`; `EXPOSE 3000`; `CMD ["node", "server.js"]`.
 

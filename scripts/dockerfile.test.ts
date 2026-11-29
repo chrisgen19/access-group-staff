@@ -19,7 +19,6 @@ const DOCKERFILE_KEYWORDS = [
 	"HEALTHCHECK",
 	"LABEL",
 	"MAINTAINER",
-	"ONBUILD",
 	"RUN",
 	"SHELL",
 	"STOPSIGNAL",
@@ -80,6 +79,14 @@ describe("Dockerfile", () => {
 		expect(buildScript()).toContain("prisma migrate deploy");
 	});
 
+	test("declares no ONBUILD, which would smuggle an ARG into images built from this one", () => {
+		// Verified against Docker: `ONBUILD ARG FAKE_SECRET` in a stage fires when a later stage
+		// is built FROM it, and the triggered RUN sees the real value. declaredArgs only reads
+		// plain ARG instructions, so an ONBUILD ARG would pass every other guard here.
+		const keywords = stages.flatMap((stage) => stage.instructions).map((i) => i.keyword);
+		expect(keywords).not.toContain("ONBUILD");
+	});
+
 	test("contains only real Dockerfile instructions", () => {
 		const keywords = [
 			...new Set(stages.flatMap((stage) => stage.instructions).map((i) => i.keyword)),
@@ -87,13 +94,24 @@ describe("Dockerfile", () => {
 		expect(keywords.filter((keyword) => !DOCKERFILE_KEYWORDS.includes(keyword))).toEqual([]);
 	});
 
+	const depsCopies = stages
+		.filter((stage) => stage.name === "deps")
+		.flatMap((stage) => stage.instructions)
+		.filter((instruction) => ["COPY", "ADD"].includes(instruction.keyword))
+		.map((instruction) => instruction.value);
+
 	test("installs dependencies from the lockfile, manifest and schema only", () => {
-		const copied = stages
-			.filter((stage) => stage.name === "deps")
-			.flatMap((stage) => stage.instructions)
-			.filter((instruction) => ["COPY", "ADD"].includes(instruction.keyword))
-			.flatMap((instruction) => instruction.value.split(/\s+/).slice(0, -1));
-		expect([...copied].sort()).toEqual(["bun.lock", "package.json", "prisma/schema.prisma"]);
+		// Build-context copies only. A `COPY --from=<stage>` takes nothing from the context, so
+		// it cannot drag the source tree into the install layer; it is pinned separately below.
+		const fromContext = depsCopies
+			.filter((value) => !value.startsWith("--from="))
+			.flatMap((value) => value.split(/\s+/).slice(0, -1));
+		expect([...fromContext].sort()).toEqual(["bun.lock", "package.json", "prisma/schema.prisma"]);
+	});
+
+	test("takes nothing from another stage except the bun binary", () => {
+		const fromStages = depsCopies.filter((value) => value.startsWith("--from="));
+		expect(fromStages).toEqual(["--from=bun-bin /usr/local/bin/bun /usr/local/bin/bun"]);
 	});
 
 	test("builds the runtime stage from base, never from build", () => {

@@ -253,8 +253,10 @@ not. Pin to a major, not `latest`.
 stage, then install, then `COPY . .` in the build stage. A `COPY . .` before the install
 would reinstall every dependency on every deploy.
 
-Set `PRISMA_SKIP_POSTINSTALL_GENERATE=1` for the dependency install, as CI already does,
-and let the `build` script's own `prisma generate` do the work in the build stage. The
+Pass `--ignore-scripts` to the dependency install and let the `build` script's own
+`prisma generate` do the work in the build stage. `PRISMA_SKIP_POSTINSTALL_GENERATE`, which
+this design first specified, suppresses only `@prisma/client`'s own postinstall, not this
+repo's root `postinstall` script, so it does not have the intended effect. The
 generator output path (`app/generated/prisma`) is inside the source tree, so generating
 in the dependency stage would be overwritten or stale after `COPY . .`.
 

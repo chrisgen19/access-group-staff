@@ -34,7 +34,21 @@ WORKDIR /app
 # Dependencies: only the files that decide them, so this layer survives every source change.
 # Dev dependencies are required (prisma.config.ts imports dotenv, and the build shells out to
 # the Prisma CLI), so this must not be a production-only install.
-FROM oven/bun:1-slim AS deps
+#
+# Built FROM base, which is real Node, with only the bun binary copied in. Running the whole
+# stage on oven/bun would build on a different JavaScript engine than the one that serves
+# production: `node` in that image is a symlink to bun, so `next build` and `prisma generate`
+# ran under Bun's Node compatibility layer while the shipped server runs on Node 24. A Turbopack
+# or Prisma path that behaves differently between the two would surface only after Coolify had
+# swapped containers, and the liveness-only health check would not catch it.
+#
+# The bun tag is pinned, unlike the Node base: a new Bun minor can change install behaviour and
+# break `--frozen-lockfile` on an unchanged commit. The Node base stays on the 24 line so
+# security patches arrive without a repo change, with the major pinned.
+FROM oven/bun:1.4.5-slim AS bun-bin
+
+FROM base AS deps
+COPY --from=bun-bin /usr/local/bin/bun /usr/local/bin/bun
 WORKDIR /app
 COPY package.json bun.lock ./
 COPY prisma/schema.prisma ./prisma/schema.prisma

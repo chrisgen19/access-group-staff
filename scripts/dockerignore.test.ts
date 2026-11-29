@@ -20,10 +20,18 @@ describe(".dockerignore", () => {
 	});
 
 	test("re-includes only .env.example, never .env itself", () => {
+		// Any negation mentioning .env puts an env file back into the build context, so the
+		// check cannot be anchored on a "!.env" prefix: "!prisma/.env", "!**/.env" and
+		// "!*.env" would all slip past that.
 		const negations = rules.filter((rule) => rule.startsWith("!"));
 		expect(negations).toContain("!.env.example");
-		expect(negations).not.toContain("!.env");
-		expect(negations.filter((rule) => rule.startsWith("!.env"))).toEqual(["!.env.example"]);
+		const envNegations = negations.filter((rule) => rule.includes(".env"));
+		expect(envNegations.filter((rule) => !rule.endsWith(".env.example"))).toEqual([]);
+	});
+
+	test("has no blanket negation that would re-include everything", () => {
+		const negations = rules.filter((rule) => rule.startsWith("!"));
+		expect(negations.filter((rule) => /^!\*+$/.test(rule))).toEqual([]);
 	});
 
 	test("excludes node_modules at any depth", () => {
