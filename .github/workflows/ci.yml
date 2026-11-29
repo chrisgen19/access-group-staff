@@ -88,8 +88,12 @@ jobs:
           echo "Schema and migrations are in sync."
 
   e2e:
+    # Pinned, not ubuntu-latest: GitHub moved ubuntu-latest to Ubuntu 26.04, and
+    # `playwright install chromium` fails there with
+    # "Playwright does not support chromium on ubuntu26.04-x64", before any test runs.
+    # Unpin once the Playwright version in package.json ships 26.04 browser builds.
     name: E2E tests
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     if: github.event_name == 'pull_request'
 
     services:
